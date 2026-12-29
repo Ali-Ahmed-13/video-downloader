@@ -460,55 +460,64 @@ with st.expander("حالة الخدمة", expanded=True):
         _plugin = "مش مركّب"
     st.write(f"بلوجن PO token: {_plugin}")
     st.write(f"خدمة PO token: {POT_STATE} (fetch_pot={pot_fetch_mode()})")
-    if st.button("تشخيص العملاء (٤ عملاء × تحميل حقيقي)"):
+    if st.button("تجربة توكن GVS يدوي (web)"):
+        import base64 as _b64
+        import json as _json
+        import os as _os
+        import urllib.request as _url
+
         target = (st.session_state.info or {}).get("url") or (url or "").strip()
+        vd = _b64.urlsafe_b64encode(_os.urandom(16)).decode().rstrip("=")
         rows = []
-        pot_lines = []
+        tok = ""
+        perr = ""
+        try:
+            body = _json.dumps({"content_binding": vd, "client": "web"}).encode()
+            req = _url.Request(
+                "http://127.0.0.1:4416/get_pot",
+                data=body,
+                headers={"Content-Type": "application/json"},
+            )
+            with _url.urlopen(req, timeout=90) as resp:
+                data = _json.loads(resp.read().decode())
+            tok = data.get("po_token") or data.get("token") or ""
+        except Exception as exc:  # noqa: BLE001
+            perr = str(exc)[:120]
+        st.write(f"visitor_data={vd[:10]}... | طول التوكن={len(tok)} | خطأ الخدمة={perr}")
 
-        class Cap2:
-            def __init__(self):
-                self.lines = []
-
-            def debug(self, m):
-                self.lines.append(str(m))
-
-            def info(self, m):
-                self.lines.append(str(m))
-
-            def warning(self, m):
-                self.lines.append(str(m))
-
-            def error(self, m):
-                self.lines.append(str(m))
-
-        for client in ("android_vr",):
-            cap = Cap2()
-            probe = base_opts()
-            probe["verbose"] = True
-            probe["logger"] = cap
-            probe["format"] = "18/b[ext=mp4]/b"
-            probe["outtmpl"] = str(DL_DIR / f"probe_{client}_%(id)s.%(ext)s")
-            probe["extractor_args"] = {"youtube": {"fetch_pot": ["always"], "player_client": [client]}}
-            status = "نجح"
-            err = ""
-            got = ""
-            try:
-                with yt_dlp.YoutubeDL(probe) as ydl:
-                    info = ydl.extract_info(target, download=True)
-                    got = str(info.get("format_id", ""))
-                    req = info.get("requested_downloads") or [{}]
-                    got += " " + str(round((req[0].get("filesize") or 0) / 1048576, 1)) + "MB"
-            except Exception as exc:  # noqa: BLE001
-                status = "فشل"
-                err = str(exc)[:110]
-            got_pot = any("pot=" in ln for ln in cap.lines)
-            asked = any("Generating a" in ln and "PO Token" in ln for ln in cap.lines)
-            rows.append(f"{client} | {status} | {got} | pot={got_pot} | asked={asked} | {err}")
-            pot_lines.extend([f"[{client}] {ln}" for ln in cap.lines if "pot" in ln.lower()])
-        st.write("العميل | النتيجة | الفورمات/الحجم | pot في الرابط | طلب توكن | الخطأ")
+        for client in ("web", "web_embedded"):
+            for mode in ("gvs+player", "gvs"):
+                if not tok:
+                    break
+                pts = [f"{client}.gvs+{tok}"] if mode == "gvs" else [f"{client}.gvs+{tok}", f"{client}.player+{tok}"]
+                cap = Cap2()
+                probe = base_opts()
+                probe["verbose"] = True
+                probe["logger"] = cap
+                probe["format"] = "18/b[ext=mp4]/b"
+                probe["outtmpl"] = str(DL_DIR / f"tok_{client}_{mode}_%(id)s.%(ext)s")
+                probe["extractor_args"] = {
+                    "youtube": {
+                        "player_client": [client],
+                        "visitor_data": [vd],
+                        "po_token": pts,
+                    }
+                }
+                status = "نجح"
+                err = ""
+                size = ""
+                try:
+                    with yt_dlp.YoutubeDL(probe) as ydl:
+                        info = ydl.extract_info(target, download=True)
+                        rd = (info.get("requested_downloads") or [{}])[0]
+                        size = str(round((rd.get("filesize") or 0) / 1048576, 1)) + "MB"
+                except Exception as exc:  # noqa: BLE001
+                    status = "فشل"
+                    err = str(exc)[:120]
+                rows.append(f"{client} | {mode} | {status} | {size} | {err}")
+        st.write("العميل | التوكن | النتيجة | الحجم | الخطأ")
         for r in rows:
             st.write(r)
-        st.code("\n".join(pot_lines[-40:]) or "مفيش سطور pot")
 
     if st.button("تشخيص يوتيوب (يسجّل سطور الـPO token)"):
         class Cap:
