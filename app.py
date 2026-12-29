@@ -24,7 +24,7 @@ DL_DIR = STATIC_DIR / "dl"
 DL_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_DURATION = int(os.environ.get("MAX_DURATION_SECONDS", "14400"))
-MAX_AUTO_MB = 400
+MAX_AUTO_MB = 200
 POT_PORT = 4416
 POT_FETCH = os.environ.get("POT_FETCH", "always")
 
