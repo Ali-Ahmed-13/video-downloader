@@ -172,6 +172,7 @@ def base_opts() -> dict:
         "retries": 3,
         "socket_timeout": 30,
         "extractor_args": {"youtube": {"fetch_pot": [pot_fetch_mode()]}},
+        "js_runtimes": {"node": {}},
         "http_headers": {"Accept-Language": "ar,en;q=0.8"},
     }
 
@@ -459,7 +460,7 @@ with st.expander("حالة الخدمة", expanded=True):
         _plugin = "مش مركّب"
     st.write(f"بلوجن PO token: {_plugin}")
     st.write(f"خدمة PO token: {POT_STATE} (fetch_pot={pot_fetch_mode()})")
-    if st.button("تشخيص العملاء (٦ عملاء × تحميل حقيقي)"):
+    if st.button("تشخيص العملاء (٤ عملاء × تحميل حقيقي)"):
         target = (st.session_state.info or {}).get("url") or (url or "").strip()
         rows = []
         pot_lines = []
@@ -480,12 +481,12 @@ with st.expander("حالة الخدمة", expanded=True):
             def error(self, m):
                 self.lines.append(str(m))
 
-        for client in ("web_embedded", "android_vr", "tv_simply", "web", "mweb", "tv"):
+        for client in ("web_embedded", "tv_simply", "web", "tv"):
             cap = Cap2()
             probe = base_opts()
             probe["verbose"] = True
             probe["logger"] = cap
-            probe["format"] = "worst[ext=mp4]/worst"
+            probe["format"] = "bv*+ba/b"
             probe["outtmpl"] = str(DL_DIR / f"probe_{client}_%(id)s.%(ext)s")
             probe["extractor_args"] = {"youtube": {"fetch_pot": ["always"], "player_client": [client]}}
             probe["download_ranges"] = yt_dlp.utils.download_range_func(None, [(0, 2)])
@@ -498,7 +499,7 @@ with st.expander("حالة الخدمة", expanded=True):
                 status = "فشل"
                 err = str(exc)[:110]
             got_pot = any("pot=" in ln for ln in cap.lines)
-            asked = any("Retrieved" in ln and "Token" in ln for ln in cap.lines)
+            asked = any("Generating a" in ln and "PO Token" in ln for ln in cap.lines)
             rows.append(f"{client} | {status} | pot={got_pot} | asked={asked} | {err}")
             pot_lines.extend([f"[{client}] {ln}" for ln in cap.lines if "pot" in ln.lower()])
         st.write("العميل | النتيجة | pot في الرابط | طلب توكن | الخطأ")
