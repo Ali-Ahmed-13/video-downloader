@@ -481,28 +481,33 @@ with st.expander("حالة الخدمة", expanded=True):
             def error(self, m):
                 self.lines.append(str(m))
 
-        for client in ("web_embedded", "tv_simply", "web", "tv"):
+        for client in ("android_vr", "tv_simply", "web_embedded"):
             cap = Cap2()
             probe = base_opts()
             probe["verbose"] = True
             probe["logger"] = cap
-            probe["format"] = "bv*+ba/b"
+            probe["format"] = "b[ext=mp4]/b/bv*+ba"
+            probe["merge_output_format"] = "mp4"
             probe["outtmpl"] = str(DL_DIR / f"probe_{client}_%(id)s.%(ext)s")
             probe["extractor_args"] = {"youtube": {"fetch_pot": ["always"], "player_client": [client]}}
-            probe["download_ranges"] = yt_dlp.utils.download_range_func(None, [(0, 2)])
+            probe["download_ranges"] = yt_dlp.utils.download_range_func(None, [(0, 10)])
             status = "نجح"
             err = ""
+            got = ""
             try:
                 with yt_dlp.YoutubeDL(probe) as ydl:
-                    ydl.extract_info(target, download=True)
+                    info = ydl.extract_info(target, download=True)
+                    got = str(info.get("format_id", ""))
+                    req = info.get("requested_downloads") or [{}]
+                    got += " " + str(round((req[0].get("filesize") or 0) / 1048576, 1)) + "MB"
             except Exception as exc:  # noqa: BLE001
                 status = "فشل"
                 err = str(exc)[:110]
             got_pot = any("pot=" in ln for ln in cap.lines)
             asked = any("Generating a" in ln and "PO Token" in ln for ln in cap.lines)
-            rows.append(f"{client} | {status} | pot={got_pot} | asked={asked} | {err}")
+            rows.append(f"{client} | {status} | {got} | pot={got_pot} | asked={asked} | {err}")
             pot_lines.extend([f"[{client}] {ln}" for ln in cap.lines if "pot" in ln.lower()])
-        st.write("العميل | النتيجة | pot في الرابط | طلب توكن | الخطأ")
+        st.write("العميل | النتيجة | الفورمات/الحجم | pot في الرابط | طلب توكن | الخطأ")
         for r in rows:
             st.write(r)
         st.code("\n".join(pot_lines[-40:]) or "مفيش سطور pot")
