@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import socket
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -60,31 +62,65 @@ def _port_open() -> bool:
         return False
 
 
-def ensure_pot() -> str:
-    """بتشغّل خدمة PO token لو ملفاتها موجودة (بترفع حظر يوتيوب عن السيرفر)."""
-    if _port_open():
-        return "شغالة"
-    server = BASE / "pot" / "build" / "main.js"
-    if not server.exists():
-        return "مش موجودة"
-    node = os.environ.get("NODE_BIN") or "node"
+BOOT_MARK = Path("/tmp/pot_bootstrapping")
+READY_MARK = Path("/tmp/pot_ready")
+
+
+def _start_pot_process(pot_dir: Path) -> bool:
+    node = shutil.which("node") or "/usr/local/bin/node"
+    if not Path(node).exists():
+        return False
     try:
         subprocess.Popen(
-            [node, str(server), "--host", "127.0.0.1", "--port", str(POT_PORT)],
-            cwd=str(BASE / "pot"),
+            [node, str(pot_dir / "build" / "main.js"), "--host", "127.0.0.1", "--port", str(POT_PORT)],
+            cwd=str(pot_dir),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
     except OSError:
-        return "مش متاحة"
-    for _ in range(30):
-        if _port_open():
-            return "شغالة"
-        time.sleep(0.5)
-    return "مش ردّت"
+        return False
+    return True
+
+
+def _bootstrap() -> None:
+    """ينزّل مكتبات خدمة الـ PO token (مرة واحدة) ويشغّلها في الخلفية."""
+    pot_dir = BASE / "pot"
+    try:
+        if not (pot_dir / "node_modules").exists():
+            subprocess.run(
+                ["npm", "ci", "--omit=dev", "--no-audit", "--no-fund"],
+                cwd=str(pot_dir), capture_output=True, timeout=900,
+            )
+        if (pot_dir / "node_modules").exists() and _start_pot_process(pot_dir):
+            for _ in range(60):
+                if _port_open():
+                    READY_MARK.write_text("1")
+                    return
+                time.sleep(1)
+    finally:
+        BOOT_MARK.unlink(missing_ok=True)
+
+
+def ensure_pot() -> str:
+    """بيرجّع حالة خدمة الـ PO token، وبيشغّلها في الخلفية لو مش شغالة."""
+    if _port_open():
+        return "شغالة"
+    pot_dir = BASE / "pot"
+    if not (pot_dir / "build" / "main.js").exists():
+        return "مش موجودة"
+    if not (shutil.which("node") or Path("/usr/local/bin/node").exists()):
+        return "node مش متاح"
+    if not BOOT_MARK.exists():
+        BOOT_MARK.write_text("1")
+        threading.Thread(target=_bootstrap, daemon=True).start()
+    return "بتتجهز في الخلفية"
 
 
 POT_STATE = ensure_pot()
+
+
+def pot_fetch_mode() -> str:
+    return POT_FETCH if _port_open() else "never"
 
 
 # --------------------------------------------------------------- helpers
@@ -130,7 +166,7 @@ def base_opts() -> dict:
         "noplaylist": True,
         "retries": 3,
         "socket_timeout": 30,
-        "extractor_args": {"youtube": {"fetch_pot": [POT_FETCH]}},
+        "extractor_args": {"youtube": {"fetch_pot": [pot_fetch_mode()]}},
         "http_headers": {"Accept-Language": "ar,en;q=0.8"},
     }
 
@@ -342,7 +378,9 @@ if info:
             attempts = [dict(opts)]
             for client in ("tv", "ios", "web_safari"):
                 alt = dict(opts)
-                alt["extractor_args"] = {"youtube": {"fetch_pot": [POT_FETCH], "player_client": [client]}}
+                alt["extractor_args"] = {
+                    "youtube": {"fetch_pot": [pot_fetch_mode()], "player_client": [client]}
+                }
                 attempts.append(alt)
             soft = dict(opts)
             soft["format"] = "b[height<=1080][ext=mp4]/b[height<=1080]/b/bv*+ba"
