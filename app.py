@@ -459,6 +459,53 @@ with st.expander("حالة الخدمة", expanded=True):
         _plugin = "مش مركّب"
     st.write(f"بلوجن PO token: {_plugin}")
     st.write(f"خدمة PO token: {POT_STATE} (fetch_pot={pot_fetch_mode()})")
+    if st.button("تشخيص العملاء (٦ عملاء × تحميل حقيقي)"):
+        target = (st.session_state.info or {}).get("url") or (url or "").strip()
+        rows = []
+        pot_lines = []
+
+        class Cap2:
+            def __init__(self):
+                self.lines = []
+
+            def debug(self, m):
+                self.lines.append(str(m))
+
+            def info(self, m):
+                self.lines.append(str(m))
+
+            def warning(self, m):
+                self.lines.append(str(m))
+
+            def error(self, m):
+                self.lines.append(str(m))
+
+        for client in ("web_embedded", "android_vr", "tv_simply", "web", "mweb", "tv"):
+            cap = Cap2()
+            probe = base_opts()
+            probe["verbose"] = True
+            probe["logger"] = cap
+            probe["format"] = "worst[ext=mp4]/worst"
+            probe["outtmpl"] = str(DL_DIR / f"probe_{client}_%(id)s.%(ext)s")
+            probe["extractor_args"] = {"youtube": {"fetch_pot": ["always"], "player_client": [client]}}
+            probe["download_ranges"] = yt_dlp.utils.download_range_func(None, [(0, 2)])
+            status = "نجح"
+            err = ""
+            try:
+                with yt_dlp.YoutubeDL(probe) as ydl:
+                    ydl.extract_info(target, download=True)
+            except Exception as exc:  # noqa: BLE001
+                status = "فشل"
+                err = str(exc)[:110]
+            got_pot = any("pot=" in ln for ln in cap.lines)
+            asked = any("Retrieved" in ln and "Token" in ln for ln in cap.lines)
+            rows.append(f"{client} | {status} | pot={got_pot} | asked={asked} | {err}")
+            pot_lines.extend([f"[{client}] {ln}" for ln in cap.lines if "pot" in ln.lower()])
+        st.write("العميل | النتيجة | pot في الرابط | طلب توكن | الخطأ")
+        for r in rows:
+            st.write(r)
+        st.code("\n".join(pot_lines[-40:]) or "مفيش سطور pot")
+
     if st.button("تشخيص يوتيوب (يسجّل سطور الـPO token)"):
         class Cap:
             def __init__(self):
