@@ -485,6 +485,22 @@ with st.expander("حالة الخدمة", expanded=True):
             perr = str(exc)[:120]
         st.write(f"visitor_data={vd[:10]}... | طول التوكن={len(tok)} | خطأ الخدمة={perr}")
 
+        class Cap2:
+            def __init__(self):
+                self.lines = []
+
+            def debug(self, m):
+                self.lines.append(str(m))
+
+            def info(self, m):
+                self.lines.append(str(m))
+
+            def warning(self, m):
+                self.lines.append(str(m))
+
+            def error(self, m):
+                self.lines.append(str(m))
+
         for client in ("web", "web_embedded"):
             for mode in ("gvs+player", "gvs"):
                 if not tok:
