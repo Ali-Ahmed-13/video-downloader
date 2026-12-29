@@ -451,7 +451,7 @@ if ready:
         )
     st.caption("الملف بيتشال من السيرفر بعد ساعة.")
 
-with st.expander("حالة الخدمة"):
+with st.expander("حالة الخدمة", expanded=True):
     try:
         import yt_dlp_plugins  # noqa: F401
         _plugin = "مركّب"
