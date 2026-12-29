@@ -480,7 +480,7 @@ with st.expander("حالة الخدمة", expanded=True):
             )
             with _url.urlopen(req, timeout=90) as resp:
                 data = _json.loads(resp.read().decode())
-            tok = data.get("po_token") or data.get("token") or ""
+            tok = data.get("poToken") or data.get("po_token") or data.get("token") or ""
         except Exception as exc:  # noqa: BLE001
             perr = str(exc)[:120]
         st.write(f"visitor_data={vd[:10]}... | طول التوكن={len(tok)} | خطأ الخدمة={perr}")
