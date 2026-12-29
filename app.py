@@ -10,6 +10,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -18,9 +19,13 @@ from urllib.parse import urlparse
 
 import streamlit as st
 import streamlit.components.v1 as components
-import yt_dlp
 
 BASE = Path(__file__).resolve().parent
+# بلوجن yt-dlp اللي بيخليه يطلب PO token من الخدمة اللي تحت.
+# لازم يتحط في المسار قبل ما نستورد yt-dlp نفسه.
+sys.path.insert(0, str(BASE / "pot-plugin"))
+
+import yt_dlp  # noqa: E402
 STATIC_DIR = BASE / "static"
 DL_DIR = STATIC_DIR / "dl"
 DL_DIR.mkdir(parents=True, exist_ok=True)
@@ -376,7 +381,7 @@ if info:
 
             # يوتيوب بيرفض بعض الفيديوهات من IP السيرفر، فبنجرب أكتر من طريقة قبل ما نستسلم.
             attempts = [dict(opts)]
-            for client in ("tv", "ios", "web_safari"):
+            for client in ("web", "tv_simply", "web_embedded", "ios"):
                 alt = dict(opts)
                 alt["extractor_args"] = {
                     "youtube": {"fetch_pot": [pot_fetch_mode()], "player_client": [client]}
@@ -447,5 +452,41 @@ if ready:
     st.caption("الملف بيتشال من السيرفر بعد ساعة.")
 
 with st.expander("حالة الخدمة"):
-    st.write(f"PO token: {POT_STATE}")
+    try:
+        import yt_dlp_plugins  # noqa: F401
+        _plugin = "مركّب"
+    except Exception:
+        _plugin = "مش مركّب"
+    st.write(f"بلوجن PO token: {_plugin}")
+    st.write(f"خدمة PO token: {POT_STATE} (fetch_pot={pot_fetch_mode()})")
+    if st.button("تشخيص يوتيوب (يسجّل سطور الـPO token)"):
+        class Cap:
+            def __init__(self):
+                self.lines = []
+
+            def debug(self, m):
+                self.lines.append(str(m))
+
+            def info(self, m):
+                self.lines.append(str(m))
+
+            def warning(self, m):
+                self.lines.append(str(m))
+
+            def error(self, m):
+                self.lines.append(str(m))
+
+        cap = Cap()
+        diag = base_opts()
+        diag["verbose"] = True
+        diag["logger"] = cap
+        diag["skip_download"] = True
+        target = (st.session_state.info or {}).get("url") or (url or "").strip()
+        try:
+            with yt_dlp.YoutubeDL(diag) as ydl:
+                ydl.extract_info(target, download=False)
+        except Exception as exc:  # noqa: BLE001
+            st.write(f"فشل: {str(exc)[:200]}")
+        keep = [ln for ln in cap.lines if "pot" in ln.lower() or "token" in ln.lower() or "client" in ln.lower()]
+        st.code("\n".join(keep[-40:]) or "مفيش سطور")
     st.write(f"yt-dlp: {yt_dlp.version.__version__}")
