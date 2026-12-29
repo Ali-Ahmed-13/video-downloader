@@ -24,7 +24,7 @@ DL_DIR = STATIC_DIR / "dl"
 DL_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_DURATION = int(os.environ.get("MAX_DURATION_SECONDS", "14400"))
-MAX_AUTO_MB = 200
+STATIC_LIMIT_MB = 180   # فوق كده استضافة Streamlit مش بتخدم الملف من مجلد static
 POT_PORT = 4416
 POT_FETCH = os.environ.get("POT_FETCH", "always")
 
@@ -335,21 +335,32 @@ if info:
 
 ready = st.session_state.ready
 if ready:
-    st.success(f"خلص ({ready['size_mb']} ميجا) — التنزيل بيبدأ لوحده.")
-    components.html(
-        f'<a id="dl" href="app/static/dl/{ready["file"]}" download="{ready["name"]}"></a>'
-        f'<script>document.getElementById("dl").click();</script>',
-        height=0,
-    )
-    if ready["size_mb"] <= MAX_AUTO_MB:
+    big = ready["size_mb"] > STATIC_LIMIT_MB
+    if big:
+        st.success(f"خلص ({ready['size_mb']} ميجا).")
+        st.info(
+            "الملف كبير (أكبر من ١٨٠ ميجا)، فمش بينفع ينزل لوحده زي الصغير. "
+            "اضغط الزرار اللي تحت وهو هيتحفظ على جهازك."
+        )
+        st.download_button(
+            "احفظ الملف على جهازك",
+            data=(DL_DIR / ready["file"]).read_bytes(),
+            file_name=ready["name"],
+            mime="audio/mpeg" if ready["mp3"] else "video/mp4",
+        )
+    else:
+        st.success(f"خلص ({ready['size_mb']} ميجا) — التنزيل بيبدأ لوحده.")
+        components.html(
+            f'<a id="dl" href="app/static/dl/{ready["file"]}" download="{ready["name"]}"></a>'
+            f'<script>document.getElementById("dl").click();</script>',
+            height=0,
+        )
         st.download_button(
             "لو التنزيل مبدأش لوحده، اضغط هنا",
             data=(DL_DIR / ready["file"]).read_bytes(),
             file_name=ready["name"],
             mime="audio/mpeg" if ready["mp3"] else "video/mp4",
         )
-    else:
-        st.markdown(f"[لو التنزيل مبدأش لوحده، اضغط هنا](app/static/dl/{ready['file']})")
     st.caption("الملف بيتشال من السيرفر بعد ساعة.")
 
 with st.expander("حالة الخدمة"):
