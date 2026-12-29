@@ -28,6 +28,14 @@ MAX_AUTO_MB = 400
 POT_PORT = 4416
 POT_FETCH = os.environ.get("POT_FETCH", "always")
 
+FORMATS = {
+    "mp4": "MP4 — فيديو",
+    "mp3": "MP3 — صوت",
+    "m4a": "M4A — صوت",
+    "opus": "Opus — صوت",
+}
+AUDIO_FORMATS = {"mp3", "m4a", "opus"}
+
 st.set_page_config(page_title="تحميل فيديوهات", page_icon="🎬", layout="centered")
 st.markdown(
     """
@@ -88,10 +96,10 @@ def err_text(exc: Exception) -> str:
         return "الموقع رافض طلبات كتير. استنى دقيقة وجرب تاني."
     if "private video" in low or "login required" in low or "registered users" in low:
         return "الفيديو ده خاص أو محتاج تسجيل دخول."
-    if "unsupported url" in low:
-        return "اللينك ده مش مدعوم. جرب يوتيوب أو انستجرام أو فيسبوك."
+    if "unsupported url" in low or "unable to download webpage" in low or "404" in low:
+        return "اللينك ده مش فيه فيديو، أو الصفحة مش موجودة. جرب لينك يوتيوب أو انستجرام أو فيسبوك."
     if "requested format is not available" in low:
-        return "الجودة دي مش متاحة للفيديو ده. جرب جودة تانية."
+        return "الصيغة أو الجودة دي مش متاحة للفيديو ده. جرب اختيار تاني."
     if "video unavailable" in low:
         return "الفيديو مش متاح (اتشال أو متقفل في بلدك)."
     if "is live" in low:
@@ -123,8 +131,10 @@ def base_opts() -> dict:
     }
 
 
-def fmt_for(quality: str, site: str = "") -> str:
-    if quality == "audio":
+def fmt_for(quality: str, site: str = "", fmt: str = "mp4") -> str:
+    if fmt in AUDIO_FORMATS:
+        if fmt == "m4a":
+            return "bestaudio[ext=m4a]/bestaudio/best"
         return "bestaudio/best"
     if quality in ("best", "", "max"):
         # يوتيوب بيدي الجودات العالية كملفات منفصلة (فيديو+صوت) فبنلمّهم.
@@ -133,7 +143,21 @@ def fmt_for(quality: str, site: str = "") -> str:
             return "b[ext=mp4]/b/bv*+ba"
         return "bv*+ba/b"
     h = int(quality)
-    return f"bv*[height<={h}][ext=mp4]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/b"
+    return (
+        f"bv*[height<={h}][ext=mp4]+ba[ext=m4a]/"
+        f"bv*[height<={h}]+ba/"
+        f"b[height<={h}]/b"
+    )
+
+
+def audio_postprocessors(fmt: str) -> list[dict]:
+    if fmt == "mp3":
+        return [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}]
+    if fmt == "m4a":
+        return [{"key": "FFmpegExtractAudio", "preferredcodec": "m4a", "preferredquality": "192"}]
+    if fmt == "opus":
+        return [{"key": "FFmpegExtractAudio", "preferredcodec": "opus", "preferredquality": "160"}]
+    return []
 
 
 def parse_time(value) -> float | None:
@@ -143,7 +167,7 @@ def parse_time(value) -> float | None:
     if ":" in text:
         parts = text.split(":")
         if len(parts) > 3:
-            raise ValueError("صيغة الوقت مش صح. اكتب 1:30 أو 1:02:03.")
+            raise ValueError("صيغة الوقت مش صح.")
         total = 0.0
         for p in parts:
             total = total * 60 + float(p)
@@ -161,6 +185,10 @@ def fmt_time(sec: int) -> str:
     sec = max(0, int(sec or 0))
     h, m, s = sec // 3600, (sec % 3600) // 60, sec % 60
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def hms(h: int, m: int, s: int) -> float:
+    return float(h) * 3600 + float(m) * 60 + float(s)
 
 
 def cleanup_old() -> None:
@@ -216,7 +244,7 @@ if st.button("جلب", type="primary"):
             "duration": duration,
             "uploader": data.get("uploader") or "",
             "site": (data.get("extractor_key") or "").lower(),
-            "heights": [h for h in heights if h >= 200],
+            "heights": [h for h in heights if h >= 144],
         }
     except Exception as exc:  # noqa: BLE001
         st.session_state.info = None
@@ -231,46 +259,60 @@ if info:
     if bits:
         st.caption(" · ".join(bits))
 
-    labels = ["أفضل جودة"] + [f"{h}p" for h in info["heights"]] + ["صوت بس (MP3)"]
-    values = ["best"] + [str(h) for h in info["heights"]] + ["audio"]
-    idx = st.selectbox("الجودة", range(len(labels)), format_func=lambda i: labels[i])
+    fmt_keys = list(FORMATS)
+    fmt = st.selectbox(
+        "الصيغة",
+        fmt_keys,
+        format_func=lambda k: FORMATS[k],
+        help="MP4 فيديو كامل بالصوت، والباقي صوت بس.",
+    )
+
+    quality = "best"
+    if fmt not in AUDIO_FORMATS:
+        labels = ["أفضل جودة"] + [f"{h}p" for h in info["heights"]]
+        values = ["best"] + [str(h) for h in info["heights"]]
+        qi = st.selectbox("الجودة", range(len(labels)), format_func=lambda i: labels[i])
+        quality = values[qi]
 
     mode = st.radio("عايز إيه", ["الفيديو كامل", "جزء منه"], horizontal=True)
 
-    start_s = end_s = None
+    start_t = end_t = None
     if mode == "جزء منه":
-        c1, c2 = st.columns(2)
-        with c1:
-            start_s = st.text_input("من", value="0:00")
-        with c2:
-            end_s = st.text_input("إلى", value="1:00")
-        st.caption("اكتب 1:30 أو 1:02:03، أو ثواني بس: 90.")
+        st.markdown("**من**")
+        c1, c2, c3 = st.columns(3)
+        sh = c1.selectbox("ساعة", range(0, 24), index=0, key="sh")
+        sm = c2.selectbox("دقيقة", range(0, 60), index=0, key="sm")
+        ss = c3.selectbox("ثانية", range(0, 60), index=0, key="ss")
+        st.markdown("**إلى**")
+        c4, c5, c6 = st.columns(3)
+        eh = c4.selectbox("ساعة ", range(0, 24), index=0, key="eh")
+        em = c5.selectbox("دقيقة ", range(0, 60), index=1, key="em")
+        es = c6.selectbox("ثانية ", range(0, 60), index=0, key="es")
+        start_t, end_t = hms(sh, sm, ss), hms(eh, em, es)
+        st.caption(f"من {fmt_time(int(start_t))} إلى {fmt_time(int(end_t))}")
 
     if st.button("تنزيل", type="primary"):
         st.session_state.ready = None
         cleanup_old()
         try:
-            quality = values[idx]
             clip = mode == "جزء منه"
             opts = base_opts()
-            opts["format"] = fmt_for(quality, info.get("site", ""))
+            opts["format"] = fmt_for(quality, info.get("site", ""), fmt)
             tag = uuid.uuid4().hex[:10]
             opts["outtmpl"] = str(DL_DIR / f"{tag}.%(ext)s")
             opts["merge_output_format"] = "mp4"
             opts["concurrent_fragment_downloads"] = 4
-            if quality == "audio":
-                opts["postprocessors"] = [
-                    {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}
-                ]
+            pps = audio_postprocessors(fmt)
+            if pps:
+                opts["postprocessors"] = pps
             if clip:
-                s0, e0 = parse_time(start_s), parse_time(end_s)
-                if s0 is None or e0 is None:
+                if start_t is None or end_t is None:
                     raise ValueError("حدد وقت البداية والنهاية.")
-                if e0 <= s0:
+                if end_t <= start_t:
                     raise ValueError("وقت النهاية لازم يكون بعد البداية.")
-                opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(s0, e0)])
+                opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(start_t, end_t)])
 
-            with st.spinner("بنزّل الفيديو... استنى شوية، الصفحة مش هتتحرك."):
+            with st.spinner("بنزّل الملف... استنى شوية، الصفحة مش هتتحرك."):
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     meta = ydl.extract_info(info["url"], download=True) or {}
                     path = Path(ydl.prepare_filename(meta))
@@ -307,9 +349,7 @@ if ready:
             mime="audio/mpeg" if ready["mp3"] else "video/mp4",
         )
     else:
-        st.markdown(
-            f"[لو التنزيل مبدأش لوحده، اضغط هنا](app/static/dl/{ready['file']})"
-        )
+        st.markdown(f"[لو التنزيل مبدأش لوحده، اضغط هنا](app/static/dl/{ready['file']})")
     st.caption("الملف بيتشال من السيرفر بعد ساعة.")
 
 with st.expander("حالة الخدمة"):
