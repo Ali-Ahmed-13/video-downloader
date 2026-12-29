@@ -98,6 +98,8 @@ def err_text(exc: Exception) -> str:
         return "الفيديو ده خاص أو محتاج تسجيل دخول."
     if "unsupported url" in low or "unable to download webpage" in low or "404" in low:
         return "اللينك ده مش فيه فيديو، أو الصفحة مش موجودة. جرب لينك يوتيوب أو انستجرام أو فيسبوك."
+    if "ffmpeg" in low or "postprocessing" in low or "conversion failed" in low:
+        return "مقدرتش أقطّع الجزء ده من الفيديو. جرب جزء تاني أو جودة أقل."
     if "requested format is not available" in low:
         return "الصيغة أو الجودة دي مش متاحة للفيديو ده. جرب اختيار تاني."
     if "video unavailable" in low:
@@ -308,19 +310,40 @@ if info:
             if clip:
                 if start_t is None or end_t is None:
                     raise ValueError("حدد وقت البداية والنهاية.")
+                dur = info.get("duration") or 0
+                if dur and start_t >= dur:
+                    raise ValueError(
+                        f"البداية ({fmt_time(int(start_t))}) بعد نهاية الفيديو ({fmt_time(dur)})."
+                    )
+                if dur and end_t > dur:
+                    end_t = float(dur)
                 if end_t <= start_t:
                     raise ValueError("وقت النهاية لازم يكون بعد البداية.")
                 opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(start_t, end_t)])
 
-            with st.spinner("بنزّل الملف... استنى شوية، الصفحة مش هتتحرك."):
-                with yt_dlp.YoutubeDL(opts) as ydl:
+            def _fetch(o):
+                with yt_dlp.YoutubeDL(o) as ydl:
                     meta = ydl.extract_info(info["url"], download=True) or {}
-                    path = Path(ydl.prepare_filename(meta))
-                    if not path.exists():
+                    fp = Path(ydl.prepare_filename(meta))
+                    if not fp.exists():
                         files = sorted(DL_DIR.glob(f"{tag}*"), key=lambda p: p.stat().st_size)
                         if not files:
                             raise ValueError("الملف مش اتكوّن. جرب تاني.")
-                        path = files[-1]
+                        fp = files[-1]
+                    return fp
+
+            with st.spinner("بنزّل الملف... استنى شوية، الصفحة مش هتتحرك."):
+                try:
+                    path = _fetch(opts)
+                except Exception:
+                    if not clip:
+                        raise
+                    for leftover in DL_DIR.glob(f"{tag}*"):
+                        leftover.unlink(missing_ok=True)
+                    retry = dict(opts)
+                    retry["format"] = "b[height<=1080][ext=mp4]/b[height<=1080]/b/bv*+ba"
+                    retry.pop("postprocessors", None)
+                    path = _fetch(retry)
 
             name = safe_name(info["title"]) + (" - جزء" if clip else "") + path.suffix
             size_mb = path.stat().st_size / 1048576
