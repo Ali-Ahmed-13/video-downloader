@@ -92,6 +92,8 @@ def err_text(exc: Exception) -> str:
     low = str(exc).lower()
     if "sign in to confirm" in low or "not a bot" in low:
         return "يوتيوب رفض الطلب (بيتحقق إن مش بوت). جرب تاني بعد دقيقة، ولو كرر قولي."
+    if "403" in low or "forbidden" in low:
+        return "يوتيوب رفض تحميل الفيديو ده من السيرفر (403). استنى دقيقة وجرب تاني."
     if "429" in low or "too many requests" in low:
         return "الموقع رافض طلبات كتير. استنى دقيقة وجرب تاني."
     if "private video" in low or "login required" in low or "registered users" in low:
@@ -332,18 +334,36 @@ if info:
                         fp = files[-1]
                     return fp
 
+            def _wipe():
+                for leftover in DL_DIR.glob(f"{tag}*"):
+                    leftover.unlink(missing_ok=True)
+
+            # يوتيوب بيرفض بعض الفيديوهات من IP السيرفر، فبنجرب أكتر من طريقة قبل ما نستسلم.
+            attempts = [dict(opts)]
+            for client in ("tv", "ios", "web_safari"):
+                alt = dict(opts)
+                alt["extractor_args"] = {"youtube": {"fetch_pot": [POT_FETCH], "player_client": [client]}}
+                attempts.append(alt)
+            soft = dict(opts)
+            soft["format"] = "b[height<=1080][ext=mp4]/b[height<=1080]/b/bv*+ba"
+            soft.pop("postprocessors", None)
+            attempts.append(soft)
+
+            last_err = None
+            path = None
             with st.spinner("بنزّل الملف... استنى شوية، الصفحة مش هتتحرك."):
-                try:
-                    path = _fetch(opts)
-                except Exception:
-                    if not clip:
-                        raise
-                    for leftover in DL_DIR.glob(f"{tag}*"):
-                        leftover.unlink(missing_ok=True)
-                    retry = dict(opts)
-                    retry["format"] = "b[height<=1080][ext=mp4]/b[height<=1080]/b/bv*+ba"
-                    retry.pop("postprocessors", None)
-                    path = _fetch(retry)
+                for i, attempt in enumerate(attempts):
+                    try:
+                        path = _fetch(attempt)
+                        last_err = None
+                        break
+                    except Exception as exc:  # noqa: BLE001
+                        last_err = exc
+                        _wipe()
+                        if i < len(attempts) - 1:
+                            time.sleep(2)
+                if last_err is not None:
+                    raise last_err
 
             name = safe_name(info["title"]) + (" - جزء" if clip else "") + path.suffix
             size_mb = path.stat().st_size / 1048576
@@ -355,6 +375,8 @@ if info:
             }
         except Exception as exc:  # noqa: BLE001
             st.error(str(exc) if isinstance(exc, ValueError) else err_text(exc))
+            with st.expander("تفاصيل تقنية (للإصلاح)"):
+                st.code(str(exc)[:600])
 
 ready = st.session_state.ready
 if ready:
