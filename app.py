@@ -123,10 +123,14 @@ def base_opts() -> dict:
     }
 
 
-def fmt_for(quality: str) -> str:
+def fmt_for(quality: str, site: str = "") -> str:
     if quality == "audio":
         return "bestaudio/best"
     if quality in ("best", "", "max"):
+        # يوتيوب بيدي الجودات العالية كملفات منفصلة (فيديو+صوت) فبنلمّهم.
+        # انستجرام/فيسبوك أحسن ملف واحد جاهز فيه الصوت، وفصلهم بيرجّع فيديو من غير صوت.
+        if site and site != "youtube":
+            return "b[ext=mp4]/b/bv*+ba"
         return "bv*+ba/b"
     h = int(quality)
     return f"bv*[height<={h}][ext=mp4]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/b"
@@ -211,6 +215,7 @@ if st.button("جلب", type="primary"):
             "thumb": data.get("thumbnail") or "",
             "duration": duration,
             "uploader": data.get("uploader") or "",
+            "site": (data.get("extractor_key") or "").lower(),
             "heights": [h for h in heights if h >= 200],
         }
     except Exception as exc:  # noqa: BLE001
@@ -248,7 +253,7 @@ if info:
             quality = values[idx]
             clip = mode == "جزء منه"
             opts = base_opts()
-            opts["format"] = fmt_for(quality)
+            opts["format"] = fmt_for(quality, info.get("site", ""))
             tag = uuid.uuid4().hex[:10]
             opts["outtmpl"] = str(DL_DIR / f"{tag}.%(ext)s")
             opts["merge_output_format"] = "mp4"
