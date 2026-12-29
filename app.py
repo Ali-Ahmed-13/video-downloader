@@ -481,16 +481,14 @@ with st.expander("حالة الخدمة", expanded=True):
             def error(self, m):
                 self.lines.append(str(m))
 
-        for client in ("android_vr", "tv_simply", "web_embedded"):
+        for client in ("android_vr",):
             cap = Cap2()
             probe = base_opts()
             probe["verbose"] = True
             probe["logger"] = cap
-            probe["format"] = "b[ext=mp4]/b/bv*+ba"
-            probe["merge_output_format"] = "mp4"
+            probe["format"] = "18/b[ext=mp4]/b"
             probe["outtmpl"] = str(DL_DIR / f"probe_{client}_%(id)s.%(ext)s")
             probe["extractor_args"] = {"youtube": {"fetch_pot": ["always"], "player_client": [client]}}
-            probe["download_ranges"] = yt_dlp.utils.download_range_func(None, [(0, 10)])
             status = "نجح"
             err = ""
             got = ""
