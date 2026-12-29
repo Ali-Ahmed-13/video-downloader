@@ -1,0 +1,312 @@
+"""موقع تحميل فيديوهات — نسخة Streamlit (مجانية على Streamlit Community Cloud).
+
+الملف بيتنزّل على السيرفر الأول، وبعدين المتصفح بياخده على طول عن طريق زرار
+تحميل بيتضغط لوحده. مفيش خطوة «احفظ» تانية.
+"""
+from __future__ import annotations
+
+import os
+import re
+import socket
+import subprocess
+import time
+import uuid
+from pathlib import Path
+from urllib.parse import urlparse
+
+import streamlit as st
+import streamlit.components.v1 as components
+import yt_dlp
+
+BASE = Path(__file__).resolve().parent
+STATIC_DIR = BASE / "static"
+DL_DIR = STATIC_DIR / "dl"
+DL_DIR.mkdir(parents=True, exist_ok=True)
+
+MAX_DURATION = int(os.environ.get("MAX_DURATION_SECONDS", "14400"))
+MAX_AUTO_MB = 400
+POT_PORT = 4416
+POT_FETCH = os.environ.get("POT_FETCH", "always")
+
+st.set_page_config(page_title="تحميل فيديوهات", page_icon="🎬", layout="centered")
+st.markdown(
+    """
+    <style>
+      html, body, [class*="css"] { direction: rtl; text-align: right; }
+      .stButton>button, .stDownloadButton>button { width: 100%; }
+      .big { font-size: 26px; font-weight: 700; margin: 0; }
+      .sub { color: #6b7280; margin: 0 0 12px; }
+      code { direction: ltr; display: inline-block; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# --------------------------------------------------------------- PO token
+def _port_open() -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", POT_PORT), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def ensure_pot() -> str:
+    """بتشغّل خدمة PO token لو ملفاتها موجودة (بترفع حظر يوتيوب عن السيرفر)."""
+    if _port_open():
+        return "شغالة"
+    server = BASE / "pot" / "build" / "main.js"
+    if not server.exists():
+        return "مش موجودة"
+    node = os.environ.get("NODE_BIN") or "node"
+    try:
+        subprocess.Popen(
+            [node, str(server), "--host", "127.0.0.1", "--port", str(POT_PORT)],
+            cwd=str(BASE / "pot"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return "مش متاحة"
+    for _ in range(30):
+        if _port_open():
+            return "شغالة"
+        time.sleep(0.5)
+    return "مش ردّت"
+
+
+POT_STATE = ensure_pot()
+
+
+# --------------------------------------------------------------- helpers
+def err_text(exc: Exception) -> str:
+    low = str(exc).lower()
+    if "sign in to confirm" in low or "not a bot" in low:
+        return "يوتيوب رفض الطلب (بيتحقق إن مش بوت). جرب تاني بعد دقيقة، ولو كرر قولي."
+    if "429" in low or "too many requests" in low:
+        return "الموقع رافض طلبات كتير. استنى دقيقة وجرب تاني."
+    if "private video" in low or "login required" in low or "registered users" in low:
+        return "الفيديو ده خاص أو محتاج تسجيل دخول."
+    if "unsupported url" in low:
+        return "اللينك ده مش مدعوم. جرب يوتيوب أو انستجرام أو فيسبوك."
+    if "requested format is not available" in low:
+        return "الجودة دي مش متاحة للفيديو ده. جرب جودة تانية."
+    if "video unavailable" in low:
+        return "الفيديو مش متاح (اتشال أو متقفل في بلدك)."
+    if "is live" in low:
+        return "البث المباشر مش هينفع يتحمل وهو شغال."
+    if "file is larger" in low or "no space" in low:
+        return "الفيديو كبير أوي على مساحة السيرفر. جرب جزء منه."
+    return "حصلت مشكلة وأنا بنزّل الفيديو. جرب تاني."
+
+
+def check_url(url: str) -> str:
+    url = (url or "").strip()
+    if not url:
+        raise ValueError("حط لينك الفيديو الأول.")
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("اللينك مش صح. لازم يبدأ بـ https://")
+    return url
+
+
+def base_opts() -> dict:
+    return {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "retries": 3,
+        "socket_timeout": 30,
+        "extractor_args": {"youtube": {"fetch_pot": [POT_FETCH]}},
+        "http_headers": {"Accept-Language": "ar,en;q=0.8"},
+    }
+
+
+def fmt_for(quality: str) -> str:
+    if quality == "audio":
+        return "bestaudio/best"
+    if quality in ("best", "", "max"):
+        return "bv*+ba/b"
+    h = int(quality)
+    return f"bv*[height<={h}][ext=mp4]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/b"
+
+
+def parse_time(value) -> float | None:
+    if value in (None, ""):
+        return None
+    text = str(value).strip()
+    if ":" in text:
+        parts = text.split(":")
+        if len(parts) > 3:
+            raise ValueError("صيغة الوقت مش صح. اكتب 1:30 أو 1:02:03.")
+        total = 0.0
+        for p in parts:
+            total = total * 60 + float(p)
+        return total
+    return float(text)
+
+
+def safe_name(name: str) -> str:
+    name = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", name or "")
+    name = re.sub(r"\s+", " ", name).strip(" .")
+    return (name or "video")[:90]
+
+
+def fmt_time(sec: int) -> str:
+    sec = max(0, int(sec or 0))
+    h, m, s = sec // 3600, (sec % 3600) // 60, sec % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def cleanup_old() -> None:
+    now = time.time()
+    for entry in DL_DIR.glob("*"):
+        try:
+            if entry.is_file() and now - entry.stat().st_mtime > 3600:
+                entry.unlink()
+        except OSError:
+            pass
+
+
+# --------------------------------------------------------------- UI
+st.markdown('<p class="big">تحميل فيديوهات</p>', unsafe_allow_html=True)
+st.markdown('<p class="sub">يوتيوب · انستجرام · فيسبوك — من غير إعلانات</p>', unsafe_allow_html=True)
+
+if "info" not in st.session_state:
+    st.session_state.info = None
+if "ready" not in st.session_state:
+    st.session_state.ready = None
+
+url = st.text_input("لينك الفيديو", placeholder="https://www.youtube.com/watch?v=...")
+
+if st.button("جلب", type="primary"):
+    st.session_state.ready = None
+    try:
+        clean = check_url(url)
+        with st.spinner("بنجيب معلومات الفيديو..."):
+            opts = base_opts()
+            opts["skip_download"] = True
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                data = ydl.extract_info(clean, download=False) or {}
+        if data.get("_type") == "playlist":
+            entries = [e for e in (data.get("entries") or []) if e]
+            if not entries:
+                raise ValueError("اللينك ده مفيهوش فيديو.")
+            data = entries[0]
+        duration = int(data.get("duration") or 0)
+        if duration and duration > MAX_DURATION:
+            raise ValueError("الفيديو أطول من المسموح. جرب جزء منه.")
+        heights = sorted(
+            {
+                int(f["height"])
+                for f in data.get("formats") or []
+                if f.get("height") and f.get("vcodec") not in (None, "none")
+            },
+            reverse=True,
+        )
+        st.session_state.info = {
+            "url": clean,
+            "title": data.get("title") or "",
+            "thumb": data.get("thumbnail") or "",
+            "duration": duration,
+            "uploader": data.get("uploader") or "",
+            "heights": [h for h in heights if h >= 200],
+        }
+    except Exception as exc:  # noqa: BLE001
+        st.session_state.info = None
+        st.error(str(exc) if isinstance(exc, ValueError) else err_text(exc))
+
+info = st.session_state.info
+if info:
+    if info["thumb"]:
+        st.image(info["thumb"], use_container_width=True)
+    st.subheader(info["title"] or "فيديو")
+    bits = [b for b in (fmt_time(info["duration"]) if info["duration"] else "", info["uploader"]) if b]
+    if bits:
+        st.caption(" · ".join(bits))
+
+    labels = ["أفضل جودة"] + [f"{h}p" for h in info["heights"]] + ["صوت بس (MP3)"]
+    values = ["best"] + [str(h) for h in info["heights"]] + ["audio"]
+    idx = st.selectbox("الجودة", range(len(labels)), format_func=lambda i: labels[i])
+
+    mode = st.radio("عايز إيه", ["الفيديو كامل", "جزء منه"], horizontal=True)
+
+    start_s = end_s = None
+    if mode == "جزء منه":
+        c1, c2 = st.columns(2)
+        with c1:
+            start_s = st.text_input("من", value="0:00")
+        with c2:
+            end_s = st.text_input("إلى", value="1:00")
+        st.caption("اكتب 1:30 أو 1:02:03، أو ثواني بس: 90.")
+
+    if st.button("تنزيل", type="primary"):
+        st.session_state.ready = None
+        cleanup_old()
+        try:
+            quality = values[idx]
+            clip = mode == "جزء منه"
+            opts = base_opts()
+            opts["format"] = fmt_for(quality)
+            tag = uuid.uuid4().hex[:10]
+            opts["outtmpl"] = str(DL_DIR / f"{tag}.%(ext)s")
+            opts["merge_output_format"] = "mp4"
+            opts["concurrent_fragment_downloads"] = 4
+            if quality == "audio":
+                opts["postprocessors"] = [
+                    {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}
+                ]
+            if clip:
+                s0, e0 = parse_time(start_s), parse_time(end_s)
+                if s0 is None or e0 is None:
+                    raise ValueError("حدد وقت البداية والنهاية.")
+                if e0 <= s0:
+                    raise ValueError("وقت النهاية لازم يكون بعد البداية.")
+                opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(s0, e0)])
+
+            with st.spinner("بنزّل الفيديو... استنى شوية، الصفحة مش هتتحرك."):
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    meta = ydl.extract_info(info["url"], download=True) or {}
+                    path = Path(ydl.prepare_filename(meta))
+                    if not path.exists():
+                        files = sorted(DL_DIR.glob(f"{tag}*"), key=lambda p: p.stat().st_size)
+                        if not files:
+                            raise ValueError("الملف مش اتكوّن. جرب تاني.")
+                        path = files[-1]
+
+            name = safe_name(info["title"]) + (" - جزء" if clip else "") + path.suffix
+            size_mb = path.stat().st_size / 1048576
+            st.session_state.ready = {
+                "file": path.name,
+                "name": name,
+                "size_mb": round(size_mb, 1),
+                "mp3": path.suffix == ".mp3",
+            }
+        except Exception as exc:  # noqa: BLE001
+            st.error(str(exc) if isinstance(exc, ValueError) else err_text(exc))
+
+ready = st.session_state.ready
+if ready:
+    st.success(f"خلص ({ready['size_mb']} ميجا) — التنزيل بيبدأ لوحده.")
+    components.html(
+        f'<a id="dl" href="app/static/dl/{ready["file"]}" download="{ready["name"]}"></a>'
+        f'<script>document.getElementById("dl").click();</script>',
+        height=0,
+    )
+    if ready["size_mb"] <= MAX_AUTO_MB:
+        st.download_button(
+            "لو التنزيل مبدأش لوحده، اضغط هنا",
+            data=(DL_DIR / ready["file"]).read_bytes(),
+            file_name=ready["name"],
+            mime="audio/mpeg" if ready["mp3"] else "video/mp4",
+        )
+    else:
+        st.markdown(
+            f"[لو التنزيل مبدأش لوحده، اضغط هنا](app/static/dl/{ready['file']})"
+        )
+    st.caption("الملف بيتشال من السيرفر بعد ساعة.")
+
+with st.expander("حالة الخدمة"):
+    st.write(f"PO token: {POT_STATE}")
+    st.write(f"yt-dlp: {yt_dlp.version.__version__}")
