@@ -351,16 +351,16 @@ if info:
 
     start_t = end_t = None
     if mode == "جزء منه":
-        st.markdown("**من**")
+        st.markdown("**بداية الجزء**")
         c1, c2, c3 = st.columns(3)
-        sh = c1.selectbox("ساعة", range(0, 24), index=0, key="sh")
-        sm = c2.selectbox("دقيقة", range(0, 60), index=0, key="sm")
-        ss = c3.selectbox("ثانية", range(0, 60), index=0, key="ss")
-        st.markdown("**إلى**")
+        sh = c1.selectbox("ساعة البداية", range(0, 24), index=0, key="sh")
+        sm = c2.selectbox("دقيقة البداية", range(0, 60), index=0, key="sm")
+        ss = c3.selectbox("ثانية البداية", range(0, 60), index=0, key="ss")
+        st.markdown("**نهاية الجزء**")
         c4, c5, c6 = st.columns(3)
-        eh = c4.selectbox("ساعة ", range(0, 24), index=0, key="eh")
-        em = c5.selectbox("دقيقة ", range(0, 60), index=1, key="em")
-        es = c6.selectbox("ثانية ", range(0, 60), index=0, key="es")
+        eh = c4.selectbox("ساعة النهاية", range(0, 24), index=0, key="eh")
+        em = c5.selectbox("دقيقة النهاية", range(0, 60), index=1, key="em")
+        es = c6.selectbox("ثانية النهاية", range(0, 60), index=0, key="es")
         start_t, end_t = hms(sh, sm, ss), hms(eh, em, es)
         span = max(0.0, end_t - start_t)
         st.caption(
