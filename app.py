@@ -237,6 +237,23 @@ def hms(h: int, m: int, s: int) -> float:
     return float(h) * 3600 + float(m) * 60 + float(s)
 
 
+def yt_id(u: str) -> str:
+    m = re.search(r"(?:v=|/shorts/|youtu\.be/|/embed/|/live/)([A-Za-z0-9_-]{11})", u or "")
+    return m.group(1) if m else ""
+
+
+def probe_duration(path: Path) -> float | None:
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=nw=1:nk=1", str(path)],
+            capture_output=True, text=True, timeout=30,
+        ).stdout.strip()
+        return round(float(out), 2)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def cleanup_old() -> None:
     now = time.time()
     for entry in DL_DIR.glob("*"):
@@ -283,8 +300,18 @@ if st.button("جلب", type="primary"):
             },
             reverse=True,
         )
+        direct = ""
+        for f in data.get("formats") or []:
+            if (
+                f.get("url")
+                and f.get("vcodec") not in (None, "none")
+                and f.get("acodec") not in (None, "none")
+            ):
+                direct = f["url"]
+                break
         st.session_state.info = {
             "url": clean,
+            "direct": direct,
             "title": data.get("title") or "",
             "thumb": data.get("thumbnail") or "",
             "duration": duration,
@@ -335,7 +362,27 @@ if info:
         em = c5.selectbox("دقيقة ", range(0, 60), index=1, key="em")
         es = c6.selectbox("ثانية ", range(0, 60), index=0, key="es")
         start_t, end_t = hms(sh, sm, ss), hms(eh, em, es)
-        st.caption(f"من {fmt_time(int(start_t))} إلى {fmt_time(int(end_t))}")
+        span = max(0.0, end_t - start_t)
+        st.caption(
+            f"من {fmt_time(int(start_t))} إلى {fmt_time(int(end_t))} — "
+            f"المدة {int(span)} ثانية"
+        )
+        vid = yt_id(info["url"])
+        if info.get("site") == "youtube" and vid:
+            components.html(
+                '<iframe width="100%" height="240" style="border:0;border-radius:10px" '
+                f'src="https://www.youtube.com/embed/{vid}?start={int(start_t)}&end={int(end_t)}" '
+                'allow="accelerometer; encrypted-media; gyroscope; picture-in-picture" '
+                "allowfullscreen></iframe>",
+                height=250,
+            )
+        elif info.get("direct"):
+            st.video(info["direct"], start_time=int(start_t))
+            st.caption("المعاينة من أول الفيديو — الجزء اللي هينزل هو اللي فوق.")
+        else:
+            if info.get("thumb"):
+                st.image(info["thumb"], use_container_width=True)
+            st.caption("معاينة المشغل مش متاحة للموقع ده — دي صورة الفيديو.")
 
     if st.button("تنزيل", type="primary"):
         st.session_state.ready = None
@@ -409,6 +456,7 @@ if info:
                 if last_err is not None:
                     raise last_err
 
+            clip_dur = probe_duration(path) if clip else None
             name = safe_name(info["title"]) + (" - جزء" if clip else "") + path.suffix
             size_mb = path.stat().st_size / 1048576
             st.session_state.ready = {
@@ -416,6 +464,7 @@ if info:
                 "name": name,
                 "size_mb": round(size_mb, 1),
                 "mp3": path.suffix == ".mp3",
+                "clip_dur": clip_dur,
             }
         except Exception as exc:  # noqa: BLE001
             st.error(str(exc) if isinstance(exc, ValueError) else err_text(exc))
@@ -450,6 +499,8 @@ if ready:
             file_name=ready["name"],
             mime="audio/mpeg" if ready["mp3"] else "video/mp4",
         )
+    if ready.get("clip_dur"):
+        st.caption(f"مدة الملف اللي نزل: {ready['clip_dur']} ثانية.")
     st.caption("الملف بيتشال من السيرفر بعد ساعة.")
 
 with st.expander("حالة الخدمة", expanded=True):
