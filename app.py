@@ -309,6 +309,8 @@ if st.button("جلب", type="primary"):
             ):
                 direct = f["url"]
                 break
+        if not direct:
+            direct = data.get("url") or ""
         st.session_state.info = {
             "url": clean,
             "direct": direct,
